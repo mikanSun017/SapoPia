@@ -3,17 +3,26 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>サビだけピアノ - 広音域・オクターブ自動追従版</title>
+<title>サビだけピアノ - リズム・音価視覚化＆MIDIリズム再生版</title>
 <script src="https://unpkg.com/@tonejs/midi"></script>
 <style>
   :root {
     --primary: #3b82f6;
     --highlight: #f59e0b;
     --highlight-bg: #fef3c7;
+    --detected: #10b981;
+    --chorus: #e11d48;
     --error: #ef4444;
     --error-bg: #fee2e2;
     --bg-main: #f8fafc;
     --border-color: #cbd5e1;
+
+    /* 5本指カラーパレット（1:親指 〜 5:小指） */
+    --f1-color: #ef4444;
+    --f2-color: #3b82f6;
+    --f3-color: #10b981;
+    --f4-color: #f59e0b;
+    --f5-color: #8b5cf6;
   }
 
   * {
@@ -36,7 +45,7 @@
 
   /* ① ヘッダー */
   header {
-    min-height: 48px;
+    min-height: 46px;
     background: #fff;
     border-bottom: 1px solid var(--border-color);
     display: flex;
@@ -51,7 +60,7 @@
   .controls-group {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
   }
 
   select, button, .file-btn {
@@ -74,6 +83,10 @@
 
   button.primary { background: var(--primary); color: #fff; border-color: var(--primary); }
   button.playing { background: var(--error); color: #fff; border-color: var(--error); }
+  button.mic-active { background: var(--detected); color: #fff; border-color: var(--detected); }
+  button.chorus-btn { background: #fff1f2; border-color: var(--chorus); color: var(--chorus); }
+  button.chorus-btn:hover { background: #ffe4e6; }
+  button.loop-active { background: #7c3aed; color: #fff; border-color: #7c3aed; }
 
   .speed-control {
     display: flex;
@@ -86,7 +99,7 @@
     font-size: 11px;
     font-weight: bold;
   }
-  .speed-control input[type="range"] { width: 55px; accent-color: var(--primary); }
+  .speed-control input[type="range"] { width: 48px; accent-color: var(--primary); }
 
   /* ② 五線譜エリア */
   #score-area {
@@ -96,7 +109,7 @@
     justify-content: center;
     align-items: center;
     position: relative;
-    padding: 6px 12px;
+    padding: 4px 12px;
     overflow-x: auto;
   }
   #score-area.drag-over { background-color: #dbeafe; outline: 2px dashed var(--primary); outline-offset: -6px; }
@@ -112,10 +125,46 @@
     font-size: 12px;
     font-weight: bold;
     color: #475569;
+    gap: 6px;
+    flex-wrap: wrap;
   }
 
-  #status-text { padding: 2px 8px; border-radius: 4px; }
-  #status-text.error-msg { background: var(--error-bg); color: #b91c1c; }
+  #status-text { padding: 3px 10px; border-radius: 5px; background: #fff; border: 1px solid #e2e8f0; }
+  #status-text.error-msg { background: var(--error-bg); color: #b91c1c; border-color: #fca5a5; }
+  #status-text.move-hint { background: #fef3c7; color: #92400e; border-color: #fcd34d; }
+
+  .right-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+
+  .ab-controls {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    background: #fff;
+    padding: 2px 6px;
+    border-radius: 5px;
+    border: 1px solid var(--border-color);
+    font-size: 11px;
+  }
+  .ab-controls button { padding: 2px 6px; font-size: 11px; }
+  .ab-controls button.set { background: #ede9fe; border-color: #8b5cf6; color: #5b21b6; }
+
+  .mic-monitor {
+    display: none;
+    align-items: center;
+    gap: 4px;
+    background: #ecfdf5;
+    border: 1px solid #6ee7b7;
+    color: #065f46;
+    padding: 2px 8px;
+    border-radius: 5px;
+    font-size: 11px;
+  }
+  .mic-monitor.visible { display: flex; }
 
   #midi-controls {
     display: none;
@@ -126,15 +175,16 @@
     border-radius: 5px;
     border: 1px solid var(--border-color);
   }
+  #midi-controls button { padding: 2px 6px; font-size: 11px; }
 
   .staff-container {
     position: relative;
     width: 100%;
-    max-width: 900px;
-    height: 145px;
+    max-width: 960px;
+    height: 152px;
     display: flex;
     align-items: center;
-    margin-top: 16px;
+    margin-top: 24px;
   }
 
   .staff-lines {
@@ -149,24 +199,98 @@
   }
   .staff-line { width: 100%; height: 1px; background: #94a3b8; }
 
-  .treble-clef { font-size: 62px; line-height: 1; margin-right: 8px; color: #475569; }
+  .treble-clef { font-size: 60px; line-height: 1; margin-right: 8px; color: #475569; }
 
   .notes-track {
     display: flex;
     flex: 1;
-    justify-content: space-around;
+    justify-content: space-between;
     align-items: center;
     height: 100%;
     position: relative;
+    gap: 3px;
   }
 
+  /* 音符スロット（長さに応じて横幅比率 flex-grow が変わる） */
   .note-slot {
     position: relative;
-    width: 38px;
+    min-width: 34px;
     height: 100%;
     display: flex;
     justify-content: center;
     cursor: pointer;
+    border-radius: 4px;
+  }
+
+  /* 休符スロット */
+  .rest-slot {
+    position: relative;
+    min-width: 24px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    opacity: 0.75;
+  }
+  .rest-symbol {
+    font-size: 24px;
+    color: #64748b;
+    line-height: 1;
+    margin-top: 8px;
+  }
+  .rest-label {
+    font-size: 9px;
+    font-weight: bold;
+    color: #64748b;
+    background: #e2e8f0;
+    padding: 0 4px;
+    border-radius: 3px;
+    margin-top: 2px;
+  }
+
+  /* 音の長さ（デュレーション）を表す伸ばしバー */
+  .duration-bar {
+    position: absolute;
+    height: 6px;
+    left: 50%;
+    right: 4px;
+    border-radius: 3px;
+    background: rgba(148, 163, 184, 0.45);
+    pointer-events: none;
+  }
+  .note-slot.active .duration-bar {
+    background: rgba(245, 158, 11, 0.55);
+  }
+
+  /* 音の長さを示す拍数ラベル */
+  .duration-tag {
+    position: absolute;
+    top: 18px;
+    font-size: 9px;
+    font-weight: bold;
+    color: #64748b;
+    white-space: nowrap;
+  }
+  .duration-tag.long-note {
+    color: #b45309;
+    background: #fef3c7;
+    padding: 0 3px;
+    border-radius: 3px;
+  }
+
+  .note-slot.in-ab-range { background: rgba(139, 92, 246, 0.08); }
+  .note-slot.out-ab-range { opacity: 0.35; }
+  .ab-marker {
+    position: absolute;
+    top: -14px;
+    font-size: 9px;
+    font-weight: bold;
+    background: #7c3aed;
+    color: #fff;
+    padding: 0 4px;
+    border-radius: 3px;
   }
 
   .note-head {
@@ -176,30 +300,124 @@
     background: #1e293b;
     border-radius: 50%;
     transform: rotate(-15deg);
+    z-index: 2;
   }
-  .note-stem { position: absolute; width: 2px; height: 34px; background: #1e293b; right: 10px; }
-  .accidental { position: absolute; left: 0; font-size: 13px; font-weight: bold; }
+  /* 2拍以上の長い音符（二分音符スタイル：白抜き＋太枠） */
+  .note-head.half-note {
+    background: #fff !important;
+    border: 2.5px solid #1e293b;
+  }
+
+  .note-stem { position: absolute; width: 2px; height: 34px; background: #1e293b; margin-left: 15px; z-index: 1; }
+  /* 短い音符（八分音符スタイル：旗付き） */
+  .note-flag {
+    position: absolute;
+    width: 8px;
+    height: 12px;
+    border-top: 2.5px solid #1e293b;
+    border-right: 2.5px solid #1e293b;
+    border-radius: 0 6px 0 0;
+    margin-left: 22px;
+  }
+
+  .accidental { position: absolute; margin-right: 24px; font-size: 13px; font-weight: bold; }
   .ledger-line { position: absolute; width: 26px; height: 1.5px; background: #475569; top: 122px; }
 
   .note-label {
     position: absolute;
-    top: 2px;
+    top: 0px;
     font-size: 11px;
     font-weight: bold;
-    color: var(--primary);
-    background: #eff6ff;
+    color: #334155;
+    background: #f1f5f9;
     padding: 1px 4px;
     border-radius: 4px;
+    white-space: nowrap;
   }
 
-  .note-slot.active .note-head { background: var(--highlight); transform: rotate(-15deg) scale(1.2); }
-  .note-slot.active .note-stem { background: var(--highlight); }
-  .note-slot.active .note-label { background: var(--highlight); color: #fff; }
-  .note-slot.active::after { content: "▼"; position: absolute; bottom: 0; color: var(--highlight); font-size: 11px; }
+  .score-finger-num {
+    position: absolute;
+    bottom: 12px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    color: #fff;
+    font-size: 10px;
+    font-weight: bold;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
 
-  /* ③ 88鍵ミニマップ＆オクターブ設定バー */
-  .minimap-bar {
+  .note-slot.active .note-head { transform: rotate(-15deg) scale(1.25); }
+  .note-slot.active .note-label { color: #fff; }
+  .note-slot.active::after { content: "▼"; position: absolute; bottom: -2px; color: var(--highlight); font-size: 10px; }
+
+  /* ③ 右手5本指ビジュアルガイドバー */
+  .hand-guide-bar {
     height: 44px;
+    background: #ffffff;
+    border-top: 1px solid var(--border-color);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4px 12px;
+    gap: 14px;
+    flex-shrink: 0;
+  }
+
+  .hand-title { font-size: 11px; font-weight: bold; color: #475569; }
+
+  .right-hand-visual {
+    display: flex;
+    align-items: flex-end;
+    gap: 6px;
+    height: 34px;
+  }
+
+  .finger-pill {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    width: 42px;
+    border-radius: 8px 8px 4px 4px;
+    border: 1.5px solid #cbd5e1;
+    background: #f8fafc;
+    color: #64748b;
+    font-size: 10px;
+    font-weight: bold;
+  }
+
+  .finger-pill[data-finger="1"] { height: 23px; }
+  .finger-pill[data-finger="2"] { height: 30px; }
+  .finger-pill[data-finger="3"] { height: 34px; }
+  .finger-pill[data-finger="4"] { height: 31px; }
+  .finger-pill[data-finger="5"] { height: 25px; }
+
+  .finger-pill.active {
+    color: #fff;
+    transform: translateY(-2px) scale(1.06);
+    border-color: transparent;
+  }
+  .finger-pill[data-finger="1"].active { background: var(--f1-color); }
+  .finger-pill[data-finger="2"].active { background: var(--f2-color); }
+  .finger-pill[data-finger="3"].active { background: var(--f3-color); }
+  .finger-pill[data-finger="4"].active { background: var(--f4-color); }
+  .finger-pill[data-finger="5"].active { background: var(--f5-color); }
+
+  #hand-action-badge {
+    font-size: 11px;
+    font-weight: bold;
+    padding: 3px 10px;
+    border-radius: 12px;
+    background: #f1f5f9;
+    color: #334155;
+  }
+
+  /* ④ 88鍵ミニマップ */
+  .minimap-bar {
+    height: 38px;
     background: #1e293b;
     display: flex;
     align-items: center;
@@ -212,7 +430,7 @@
     background: #334155;
     color: #fff;
     border: 1px solid #475569;
-    padding: 4px 8px;
+    padding: 3px 8px;
     font-size: 11px;
     border-radius: 4px;
   }
@@ -238,12 +456,7 @@
     gap: 8px;
   }
 
-  .oct-options {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
+  .oct-options { display: flex; align-items: center; gap: 8px; }
   .oct-options select {
     padding: 1px 4px;
     font-size: 10px;
@@ -251,7 +464,6 @@
     color: #fff;
     border-color: #475569;
   }
-
   .auto-follow-label {
     display: inline-flex;
     align-items: center;
@@ -264,7 +476,7 @@
   .minimap-keys {
     position: relative;
     width: 100%;
-    height: 18px;
+    height: 15px;
     display: flex;
     background: #0f172a;
     cursor: pointer;
@@ -287,11 +499,11 @@
     pointer-events: none;
   }
 
-  /* ④ メイン鍵盤エリア */
+  /* ⑤ メイン鍵盤エリア */
   #keyboard-area {
-    height: 42%;
-    min-height: 140px;
-    max-height: 225px;
+    height: 38%;
+    min-height: 135px;
+    max-height: 210px;
     background: #1e293b;
     padding: 4px 6px 6px;
     flex-shrink: 0;
@@ -321,14 +533,39 @@
   }
 
   .white-key.pressed { background: #cbd5e1; }
-  .white-key.target { background: var(--highlight-bg); border-bottom: 5px solid var(--highlight); }
+  .white-key.detected { outline: 3px solid var(--detected); outline-offset: -3px; }
   .white-key.wrong { background: var(--error-bg) !important; border-bottom: 5px solid var(--error) !important; }
+
+  .white-key.target-f1 { background: #fee2e2; border-bottom: 6px solid var(--f1-color); }
+  .white-key.target-f2 { background: #dbeafe; border-bottom: 6px solid var(--f2-color); }
+  .white-key.target-f3 { background: #d1fae5; border-bottom: 6px solid var(--f3-color); }
+  .white-key.target-f4 { background: #fef3c7; border-bottom: 6px solid var(--f4-color); }
+  .white-key.target-f5 { background: #ede9fe; border-bottom: 6px solid var(--f5-color); }
+
+  .key-finger-badge {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    color: #fff;
+    font-size: 12px;
+    font-weight: bold;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 4px;
+    pointer-events: none;
+  }
+
+  .white-key.target-f1 .key-finger-badge { display: flex; background: var(--f1-color); }
+  .white-key.target-f2 .key-finger-badge { display: flex; background: var(--f2-color); }
+  .white-key.target-f3 .key-finger-badge { display: flex; background: var(--f3-color); }
+  .white-key.target-f4 .key-finger-badge { display: flex; background: var(--f4-color); }
+  .white-key.target-f5 .key-finger-badge { display: flex; background: var(--f5-color); }
 
   .key-label { font-size: 11px; font-weight: bold; color: #475569; pointer-events: none; }
   .key-sublabel { font-size: 9px; color: #94a3b8; pointer-events: none; }
-  .middle-c-mark { position: absolute; bottom: 30px; font-size: 10px; color: var(--primary); font-weight: bold; }
+  .middle-c-mark { position: absolute; bottom: 48px; font-size: 10px; color: var(--primary); font-weight: bold; }
 
-  /* 黒鍵の幅はJS側でオクターブ数に応じて自動計算 */
   .black-key {
     position: absolute;
     height: 58%;
@@ -337,42 +574,66 @@
     border-radius: 0 0 4px 4px;
     z-index: 3;
     cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: center;
+    padding-bottom: 6px;
   }
 
   .black-key.pressed { background: #475569; }
-  .black-key.target { background: var(--highlight); }
+  .black-key.detected { outline: 2px solid var(--detected); }
   .black-key.wrong { background: var(--error) !important; }
+
+  .black-key.target-f1 { background: var(--f1-color); }
+  .black-key.target-f2 { background: var(--f2-color); }
+  .black-key.target-f3 { background: var(--f3-color); }
+  .black-key.target-f4 { background: var(--f4-color); }
+  .black-key.target-f5 { background: var(--f5-color); }
+
+  .black-key .key-finger-badge {
+    width: 18px;
+    height: 18px;
+    font-size: 11px;
+    background: rgba(0, 0, 0, 0.35) !important;
+  }
+  .black-key[class*="target-f"] .key-finger-badge { display: flex; }
 
   body.guide-lv2 .note-label,
   body.guide-lv2 .key-label,
   body.guide-lv3 .note-label,
-  body.guide-lv3 .key-label { display: none; }
+  body.guide-lv3 .key-label,
+  body.guide-lv3 .score-finger-num,
+  body.guide-lv3 .key-finger-badge { display: none !important; }
 
-  body.guide-lv3 .white-key.target { background: #fff; border-bottom: 1px solid #94a3b8; }
-  body.guide-lv3 .black-key.target { background: #1e293b; }
+  body.guide-lv3 .white-key[class*="target-f"] { background: #fff; border-bottom: 1px solid #94a3b8; }
+  body.guide-lv3 .black-key[class*="target-f"] { background: #1e293b; }
 </style>
 </head>
 <body>
 
 <header>
   <div class="controls-group">
+    <button id="btn-mic" title="本物のピアノの音をマイクで聞き取って判定します">🎤 マイク: OFF</button>
     <label class="file-btn">
       📂 MIDI読込
       <input type="file" id="midi-input" accept=".mid,.midi" hidden>
     </label>
+    <button id="btn-jump-chorus" class="chorus-btn" title="曲の中で最も音域が高く盛り上がるサビ候補へ一発移動します">🔥 サビへジャンプ</button>
     <select id="song-select">
       <option value="twinkle">サンプル: きらきら星</option>
       <option value="ode">サンプル: よろこびの歌</option>
-      <option value="wide">サンプル: 広音域テスト(C3〜C6)</option>
+      <option value="scale">サンプル: ドレミファソラシド</option>
     </select>
     <select id="guide-select">
       <option value="lv1">Lv.1 全ガイド</option>
-      <option value="lv2">Lv.2 鍵盤光のみ</option>
+      <option value="lv2">Lv.2 鍵盤＆指のみ</option>
       <option value="lv3">Lv.3 本番</option>
     </select>
   </div>
 
   <div class="controls-group">
+    <button id="btn-loop" title="フレーズまたはA-B区間を繰り返し練習します">🔁 ループ: OFF</button>
     <div class="speed-control">
       <span>速度</span>
       <input type="range" id="speed-slider" min="0.5" max="1.5" step="0.1" value="1.0">
@@ -385,12 +646,24 @@
 
 <main id="score-area">
   <div class="top-bar-info">
-    <span id="status-text">光っている鍵盤を押してみよう！</span>
-    <div id="midi-controls">
-      <span>パート:</span>
-      <select id="track-select"></select>
-      <button id="btn-prev-phrase">◀ 前へ</button>
-      <button id="btn-next-phrase">次へ ▶</button>
+    <span id="status-text">音の長さ（バーの幅）と指番号を見ながら弾いてみよう！</span>
+    <div class="right-toolbar">
+      <div class="ab-controls" title="五線譜の音符をクリックして位置を選んでからA/Bを押すと区間ループできます">
+        <span>区間:</span>
+        <button id="btn-set-a">A地点</button>
+        <button id="btn-set-b">B地点</button>
+        <button id="btn-clear-ab" style="display:none;">解除</button>
+      </div>
+      <div class="mic-monitor" id="mic-monitor">
+        <span>聴取:</span>
+        <strong id="detected-note-label">--</strong>
+      </div>
+      <div id="midi-controls">
+        <span>パート:</span>
+        <select id="track-select"></select>
+        <button id="btn-prev-phrase">◀ 前へ</button>
+        <button id="btn-next-phrase">次へ ▶</button>
+      </div>
     </div>
   </div>
 
@@ -407,17 +680,31 @@
   </div>
 </main>
 
+<!-- ③ 右手5本指ビジュアルガイドバー -->
+<div class="hand-guide-bar">
+  <div class="hand-title">🖐️ 右手の指:</div>
+  <div class="right-hand-visual" id="right-hand-visual">
+    <div class="finger-pill" data-finger="1"><span>1</span><span>親指</span></div>
+    <div class="finger-pill" data-finger="2"><span>2</span><span>人差</span></div>
+    <div class="finger-pill" data-finger="3"><span>3</span><span>中指</span></div>
+    <div class="finger-pill" data-finger="4"><span>4</span><span>薬指</span></div>
+    <div class="finger-pill" data-finger="5"><span>5</span><span>小指</span></div>
+  </div>
+  <div id="hand-action-badge">基本ポジション</div>
+</div>
+
+<!-- ④ 88鍵ミニマップ -->
 <div class="minimap-bar">
-  <button class="oct-btn" id="btn-oct-down" title="Zキーでも移動可能">◀ 低く (Z)</button>
+  <button class="oct-btn" id="btn-oct-down">◀ 低く (Z)</button>
   <div class="minimap-wrapper">
     <div class="minimap-caption">
-      <span id="range-label">表示中: C3 〜 B5</span>
+      <span id="range-label">表示: C3〜B5</span>
       <div class="oct-options">
-        <label class="auto-follow-label" title="次の音が画面外のとき自動で鍵盤をスライドします">
+        <label class="auto-follow-label">
           <input type="checkbox" id="chk-auto-follow" checked>
           自動追従
         </label>
-        <select id="octave-span-select" title="1画面に表示するオクターブ数">
+        <select id="octave-span-select">
           <option value="2">2オクターブ</option>
           <option value="3">3オクターブ</option>
           <option value="4">4オクターブ</option>
@@ -428,9 +715,10 @@
       <div class="minimap-viewport" id="minimap-viewport"></div>
     </div>
   </div>
-  <button class="oct-btn" id="btn-oct-up" title="Xキーでも移動可能">高く (X) ▶</button>
+  <button class="oct-btn" id="btn-oct-up">高く (X) ▶</button>
 </div>
 
+<!-- ⑤ メイン鍵盤エリア -->
 <section id="keyboard-area">
   <div class="piano-keys" id="piano-keys"></div>
 </section>
@@ -440,6 +728,8 @@
   const NOTE_NAMES_EN = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
   const NOTE_NAMES_JP = ["ド", "ド#", "レ", "レ#", "ミ", "ファ", "ファ#", "ソ", "ソ#", "ラ", "ラ#", "シ"];
   const WHITE_STEP_MAP = { "C": 0, "D": 1, "E": 2, "F": 3, "G": 4, "A": 5, "B": 6 };
+  const FINGER_NAMES = { 1: "親指(1)", 2: "人差し指(2)", 3: "中指(3)", 4: "薬指(4)", 5: "小指(5)" };
+  const FINGER_COLORS = { 1: "#ef4444", 2: "#3b82f6", 3: "#10b981", 4: "#f59e0b", 5: "#8b5cf6" };
 
   const ALL_88_KEYS = [];
   const PITCH_MAP = {};
@@ -452,17 +742,96 @@
     const isBlack = enName.includes("#");
     const baseLetter = enName.replace("#", "");
     const freq = 440 * Math.pow(2, (midi - 69) / 12);
-    const staffTop = 114 - ((octave - 4) * 7 + WHITE_STEP_MAP[baseLetter]) * 8;
+    const whiteStep = (octave - 4) * 7 + WHITE_STEP_MAP[baseLetter];
+    const staffTop = 116 - whiteStep * 8;
 
     const info = {
       midi, pitch, octave, label: NOTE_NAMES_JP[noteIdx], freq, black: isBlack,
-      staffTop, ledgerC4: (octave === 4 && baseLetter === "C")
+      whiteStep, staffTop, ledgerC4: (octave === 4 && baseLetter === "C")
     };
     ALL_88_KEYS.push(info);
     PITCH_MAP[pitch] = info;
   }
 
-  // --- 2. 超軽量・同時発音数制限付きオーディオエンジン ---
+  // --- 2. 自動運指＆リズムデータ生成アルゴリズム ---
+  // rawNotes: [{ pitch, beats, restAfterBeats }]
+  function generateFingeringPlan(rawNotes) {
+    if (!rawNotes || rawNotes.length === 0) return [];
+
+    const plan = [];
+    let thumbStep = PITCH_MAP[rawNotes[0].pitch].whiteStep;
+    let prevStep = thumbStep;
+    let prevFinger = 1;
+
+    rawNotes.forEach((item, idx) => {
+      const pitch = item.pitch;
+      const beats = item.beats || 1.0;
+      const restAfterBeats = item.restAfterBeats || 0;
+      const info = PITCH_MAP[pitch];
+      const step = info.whiteStep;
+      let finger = 1;
+      let moveHint = "そのままの指位置で弾けます";
+
+      if (idx === 0) {
+        finger = 1;
+        thumbStep = step;
+        moveHint = `親指(1)を「${info.label}」にセット`;
+      } else {
+        const diffFromThumb = step - thumbStep;
+        const stepDelta = step - prevStep;
+
+        if (stepDelta === 1 && prevFinger === 3 && idx + 1 < rawNotes.length && PITCH_MAP[rawNotes[idx + 1].pitch].whiteStep > step) {
+          finger = 1;
+          thumbStep = step;
+          moveHint = `↷ 指くぐり！中指の下から親指(1)を「${info.label}」へ`;
+        } else if (stepDelta === -1 && prevFinger === 1 && idx + 1 < rawNotes.length && PITCH_MAP[rawNotes[idx + 1].pitch].whiteStep < step) {
+          finger = 3;
+          thumbStep = step - 2;
+          moveHint = `↶ 指またぎ！親指の上から中指(3)を「${info.label}」へ`;
+        } else if (diffFromThumb >= 0 && diffFromThumb <= 4) {
+          finger = diffFromThumb + 1;
+          if (stepDelta === 0) {
+            finger = prevFinger;
+            moveHint = `同じ指 ${FINGER_NAMES[finger]} でもう一度`;
+          } else {
+            moveHint = `手の位置はそのままで ${FINGER_NAMES[finger]}`;
+          }
+        } else if (diffFromThumb > 4) {
+          if (stepDelta >= 4) {
+            finger = 5;
+            thumbStep = step - 4;
+            moveHint = `🖐️ 手を右へ広げて小指(5)を「${info.label}」へ`;
+          } else {
+            finger = 1;
+            thumbStep = step;
+            moveHint = `🖐️ 手を右へスライド！親指(1)を「${info.label}」へ`;
+          }
+        } else {
+          if (stepDelta <= -4) {
+            finger = 1;
+            thumbStep = step;
+            moveHint = `🖐️ 手を左へスライド！親指(1)を「${info.label}」へ`;
+          } else {
+            finger = 3;
+            thumbStep = step - 2;
+            moveHint = `🖐️ 手を左へ移動して中指(3)を「${info.label}」へ`;
+          }
+        }
+      }
+
+      if (beats >= 1.8) {
+        moveHint += `（${Math.round(beats * 10) / 10}拍のばす）`;
+      }
+
+      plan.push({ pitch, beats, restAfterBeats, finger, moveHint });
+      prevStep = step;
+      prevFinger = finger;
+    });
+
+    return plan;
+  }
+
+  // --- 3. オーディオエンジン（音価に応じた持続時間対応） ---
   let audioCtx = null;
   let masterGain = null;
   const BUFFER_CACHE = {};
@@ -480,30 +849,32 @@
     if (audioCtx.state === "suspended") audioCtx.resume();
   }
 
-  function getBuffer(pitch) {
+  function getBuffer(pitch, durationSec = 0.55) {
     initAudio();
-    if (BUFFER_CACHE[pitch]) return BUFFER_CACHE[pitch];
+    const key = `${pitch}_${durationSec.toFixed(2)}`;
+    if (BUFFER_CACHE[key]) return BUFFER_CACHE[key];
 
     const freq = PITCH_MAP[pitch].freq;
     const sr = audioCtx.sampleRate;
-    const len = Math.floor(sr * 0.55);
+    const len = Math.floor(sr * durationSec);
     const buf = audioCtx.createBuffer(1, len, sr);
     const data = buf.getChannelData(0);
     const twoPiF = 2 * Math.PI * freq;
+    const decayRate = 2.8 / durationSec;
 
     for (let i = 0; i < len; i++) {
       const t = i / sr;
-      const env = (t < 0.005 ? t / 0.005 : 1) * Math.exp(-5.0 * t);
+      const env = (t < 0.005 ? t / 0.005 : 1) * Math.exp(-decayRate * t);
       data[i] = (0.75 * Math.sin(twoPiF * t) + 0.25 * Math.sin(twoPiF * 2 * t)) * env;
     }
-
-    BUFFER_CACHE[pitch] = buf;
+    BUFFER_CACHE[key] = buf;
     return buf;
   }
 
-  function playPitch(pitch) {
+  function playPitch(pitch, beats = 1.0) {
     if (!PITCH_MAP[pitch]) return;
-    const buf = getBuffer(pitch);
+    const durSec = Math.max(0.28, Math.min(1.6, 0.45 * beats));
+    const buf = getBuffer(pitch, durSec);
     if (ACTIVE_VOICES.length >= MAX_POLYPHONY) {
       const oldest = ACTIVE_VOICES.shift();
       try { oldest.stop(); } catch (_) {}
@@ -519,58 +890,384 @@
     };
   }
 
-  window.addEventListener("pointerdown", () => {
-    initAudio();
-    const dummy = audioCtx.createBuffer(1, 1, 22050);
-    const src = audioCtx.createBufferSource();
-    src.buffer = dummy;
-    src.connect(audioCtx.destination);
-    src.start(0);
-  }, { once: true });
+  // --- 4. 実機マイク音程検出＆Web MIDI連携 ---
+  let isMicListening = false;
+  let micStream = null;
+  let analyser = null;
+  let micRafId = null;
+  let detectedKeyEl = null;
+  let prevRms = 0;
+  let lastMatchedPitch = null;
+  let lastMatchTimestamp = 0;
 
-  // --- 3. DOM要素のキャッシュ ---
+  async function toggleMicListening() {
+    const btnMic = document.getElementById("btn-mic");
+    const monitorEl = document.getElementById("mic-monitor");
+
+    if (isMicListening) {
+      isMicListening = false;
+      if (micRafId) cancelAnimationFrame(micRafId);
+      if (micStream) micStream.getTracks().forEach(t => t.stop());
+      if (detectedKeyEl) { detectedKeyEl.classList.remove("detected"); detectedKeyEl = null; }
+      btnMic.textContent = "🎤 マイク: OFF";
+      btnMic.classList.remove("mic-active");
+      monitorEl.classList.remove("visible");
+      return;
+    }
+
+    try {
+      initAudio();
+      micStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+      });
+
+      const source = audioCtx.createMediaStreamSource(micStream);
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 2048;
+      source.connect(analyser);
+
+      isMicListening = true;
+      btnMic.textContent = "🎤 マイク: ON";
+      btnMic.classList.add("mic-active");
+      monitorEl.classList.add("visible");
+
+      const timeDomainData = new Float32Array(analyser.fftSize);
+      const detectedLabelEl = document.getElementById("detected-note-label");
+
+      function detectLoop() {
+        if (!isMicListening) return;
+        analyser.getFloatTimeDomainData(timeDomainData);
+
+        const result = autoCorrelatePitch(timeDomainData, audioCtx.sampleRate);
+        if (detectedKeyEl) { detectedKeyEl.classList.remove("detected"); detectedKeyEl = null; }
+
+        if (result) {
+          const { pitch, rms } = result;
+          const info = PITCH_MAP[pitch];
+          detectedLabelEl.textContent = `${info.label} (${pitch})`;
+
+          if (mainKeyEls[pitch]) {
+            mainKeyEls[pitch].classList.add("detected");
+            detectedKeyEl = mainKeyEls[pitch];
+          }
+
+          if (currentStep <= getLoopEndIndex() && !isPlayingDemo) {
+            const expectedPitch = currentPlan[currentStep].pitch;
+            const now = performance.now();
+            const isNewAttack = (rms - prevRms) > 0.015;
+
+            if (pitch === expectedPitch) {
+              if (pitch !== lastMatchedPitch || isNewAttack || (now - lastMatchTimestamp) > 450) {
+                lastMatchedPitch = pitch;
+                lastMatchTimestamp = now;
+                advanceStep();
+              }
+            }
+          }
+          prevRms = rms;
+        } else {
+          detectedLabelEl.textContent = "--";
+          prevRms = 0;
+        }
+        micRafId = requestAnimationFrame(detectLoop);
+      }
+      detectLoop();
+    } catch (err) {
+      alert("マイクへのアクセスが許可されませんでした。ブラウザの設定でマイクを許可してください。");
+    }
+  }
+
+  function autoCorrelatePitch(buf, sampleRate) {
+    let size = buf.length;
+    let rms = 0;
+    for (let i = 0; i < size; i++) rms += buf[i] * buf[i];
+    rms = Math.sqrt(rms / size);
+    if (rms < 0.012) return null;
+
+    let r1 = 0, r2 = size - 1, thres = 0.2;
+    for (let i = 0; i < size / 2; i++) if (Math.abs(buf[i]) < thres) { r1 = i; break; }
+    for (let i = 1; i < size / 2; i++) if (Math.abs(buf[size - i]) < thres) { r2 = size - i; break; }
+    const trimmed = buf.slice(r1, r2);
+    size = trimmed.length;
+    if (size < 32) return null;
+
+    const c = new Float32Array(size);
+    for (let i = 0; i < size; i++) {
+      for (let j = 0; j < size - i; j++) c[i] += trimmed[j] * trimmed[j + i];
+    }
+
+    let d = 0;
+    while (d < size - 1 && c[d] > c[d + 1]) d++;
+    let maxval = -1, maxpos = -1;
+    for (let i = d; i < size; i++) if (c[i] > maxval) { maxval = c[i]; maxpos = i; }
+    if (maxpos <= 0) return null;
+
+    let T0 = maxpos;
+    if (maxpos > 0 && maxpos < size - 1) {
+      const x1 = c[maxpos - 1], x2 = c[maxpos], x3 = c[maxpos + 1];
+      const a = (x1 + x3 - 2 * x2) / 2;
+      const b = (x3 - x1) / 2;
+      if (a) T0 = T0 - b / (2 * a);
+    }
+
+    const freq = sampleRate / T0;
+    if (freq < 55 || freq > 2200) return null;
+
+    const midiNum = Math.round(12 * (Math.log(freq / 440) / Math.LN2) + 69);
+    const keyInfo = ALL_88_KEYS.find(k => k.midi === midiNum);
+    return keyInfo ? { pitch: keyInfo.pitch, rms } : null;
+  }
+
+  function initWebMidi() {
+    if (!navigator.requestMIDIAccess) return;
+    navigator.requestMIDIAccess().then((midiAccess) => {
+      const bindInputs = () => {
+        for (const input of midiAccess.inputs.values()) {
+          input.onmidimessage = (msg) => {
+            const [status, noteNum, velocity] = msg.data;
+            if ((status & 0xf0) === 0x90 && velocity > 0) {
+              const keyInfo = ALL_88_KEYS.find(k => k.midi === noteNum);
+              if (keyInfo) {
+                handleKeyInput(keyInfo.pitch, false);
+                const el = mainKeyEls[keyInfo.pitch];
+                if (el) { el.classList.add("pressed"); setTimeout(() => el.classList.remove("pressed"), 120); }
+              }
+            }
+          };
+        }
+      };
+      bindInputs();
+      midiAccess.onstatechange = bindInputs;
+    }).catch(() => {});
+  }
+
+  // --- 5. DOMキャッシュ＆サンプル曲（リズム・音価付き） ---
   const mainKeyEls = {};
   const miniKeyEls = {};
   let noteSlotEls = [];
   let activeMainKeyEl = null;
+  let activeMainKeyClass = "";
   let activeMiniKeyEl = null;
   let activeSlotEl = null;
-  const statusTextEl = document.getElementById("status-text");
+  let activeFingerPillEl = null;
 
-  // --- 4. 状態管理（画面幅に応じて初期オクターブ数を自動設定） ---
+  const statusTextEl = document.getElementById("status-text");
+  const handActionBadgeEl = document.getElementById("hand-action-badge");
+
   const PRESET_SONGS = {
     twinkle: {
       title: "きらきら星",
-      notes: ["C4", "C4", "G4", "G4", "A4", "A4", "G4", "F4", "F4", "E4", "E4", "D4", "D4", "C4"]
+      chorusIndex: 4,
+      plan: [
+        { pitch: "C4", beats: 1, restAfterBeats: 0, finger: 1, moveHint: "親指(1)を真ん中の「ド」にセット" },
+        { pitch: "C4", beats: 1, restAfterBeats: 0, finger: 1, moveHint: "同じ親指(1)でもう一度" },
+        { pitch: "G4", beats: 1, restAfterBeats: 0, finger: 5, moveHint: "小指(5)で「ソ」" },
+        { pitch: "G4", beats: 1, restAfterBeats: 0, finger: 5, moveHint: "同じ小指(5)でもう一度" },
+        { pitch: "A4", beats: 1, restAfterBeats: 0, finger: 5, moveHint: "🖐️ 小指(5)を少し右へずらして「ラ」（サビ！）" },
+        { pitch: "A4", beats: 1, restAfterBeats: 0, finger: 5, moveHint: "同じ小指(5)でもう一度" },
+        { pitch: "G4", beats: 2, restAfterBeats: 0.5, finger: 4, moveHint: "薬指(4)で「ソ」を2拍のばして一呼吸（ウン）" },
+        { pitch: "F4", beats: 1, restAfterBeats: 0, finger: 3, moveHint: "中指(3)で「ファ」" },
+        { pitch: "F4", beats: 1, restAfterBeats: 0, finger: 3, moveHint: "同じ中指(3)でもう一度" },
+        { pitch: "E4", beats: 1, restAfterBeats: 0, finger: 2, moveHint: "人差し指(2)で「ミ」" },
+        { pitch: "E4", beats: 1, restAfterBeats: 0, finger: 2, moveHint: "同じ人差し指(2)でもう一度" },
+        { pitch: "D4", beats: 1, restAfterBeats: 0, finger: 2, moveHint: "🖐️ 人差し指(2)を左へずらして「レ」" },
+        { pitch: "D4", beats: 1, restAfterBeats: 0, finger: 2, moveHint: "同じ人差し指(2)でもう一度" },
+        { pitch: "C4", beats: 2, restAfterBeats: 0, finger: 1, moveHint: "親指(1)で「ド」を2拍のばして着地！" }
+      ]
     },
     ode: {
       title: "よろこびの歌",
-      notes: ["E4", "E4", "F4", "G4", "G4", "F4", "E4", "D4", "C4", "C4", "D4", "E4", "E4", "D4", "D4"]
+      chorusIndex: 8,
+      plan: [
+        { pitch: "E4", beats: 1, restAfterBeats: 0, finger: 3, moveHint: "中指(3)で「ミ」" },
+        { pitch: "E4", beats: 1, restAfterBeats: 0, finger: 3, moveHint: "同じ中指(3)でもう一度" },
+        { pitch: "F4", beats: 1, restAfterBeats: 0, finger: 4, moveHint: "薬指(4)で「ファ」" },
+        { pitch: "G4", beats: 1, restAfterBeats: 0, finger: 5, moveHint: "小指(5)で「ソ」" },
+        { pitch: "G4", beats: 1, restAfterBeats: 0, finger: 5, moveHint: "同じ小指(5)でもう一度" },
+        { pitch: "F4", beats: 1, restAfterBeats: 0, finger: 4, moveHint: "薬指(4)で「ファ」" },
+        { pitch: "E4", beats: 1, restAfterBeats: 0, finger: 3, moveHint: "中指(3)で「ミ」" },
+        { pitch: "D4", beats: 1, restAfterBeats: 0, finger: 2, moveHint: "人差し指(2)で「レ」" },
+        { pitch: "C4", beats: 1, restAfterBeats: 0, finger: 1, moveHint: "親指(1)で「ド」（サビ後半！）" },
+        { pitch: "C4", beats: 1, restAfterBeats: 0, finger: 1, moveHint: "同じ親指(1)でもう一度" },
+        { pitch: "D4", beats: 1, restAfterBeats: 0, finger: 2, moveHint: "人差し指(2)で「レ」" },
+        { pitch: "E4", beats: 1, restAfterBeats: 0, finger: 3, moveHint: "中指(3)で「ミ」" },
+        { pitch: "E4", beats: 1.5, restAfterBeats: 0, finger: 3, moveHint: "中指(3)で1.5拍のばす（タ〜ン）" },
+        { pitch: "D4", beats: 0.5, restAfterBeats: 0, finger: 2, moveHint: "人差し指(2)で短く「レ」（タ）" },
+        { pitch: "D4", beats: 2, restAfterBeats: 0, finger: 2, moveHint: "同じ人差し指(2)で2拍のばす！" }
+      ]
     },
-    wide: {
-      title: "広音域テスト(C3〜C6)",
-      notes: ["C3", "G3", "C4", "E4", "G4", "C5", "E5", "G5", "C6", "G5", "C5", "C4", "C3"]
+    scale: {
+      title: "ドレミファソラシド",
+      chorusIndex: 3,
+      plan: [
+        { pitch: "C4", beats: 1, restAfterBeats: 0, finger: 1, moveHint: "親指(1)で「ド」" },
+        { pitch: "D4", beats: 1, restAfterBeats: 0, finger: 2, moveHint: "人差し指(2)で「レ」" },
+        { pitch: "E4", beats: 1, restAfterBeats: 0, finger: 3, moveHint: "中指(3)で「ミ」" },
+        { pitch: "F4", beats: 1, restAfterBeats: 0, finger: 1, moveHint: "↷ 指くぐり！中指の下から親指(1)を「ファ」へ" },
+        { pitch: "G4", beats: 1, restAfterBeats: 0, finger: 2, moveHint: "人差し指(2)で「ソ」" },
+        { pitch: "A4", beats: 1, restAfterBeats: 0, finger: 3, moveHint: "中指(3)で「ラ」" },
+        { pitch: "B4", beats: 1, restAfterBeats: 0, finger: 4, moveHint: "薬指(4)で「シ」" },
+        { pitch: "C5", beats: 2, restAfterBeats: 0.5, finger: 5, moveHint: "小指(5)で高い「ド」を2拍のばす！" },
+        { pitch: "B4", beats: 1, restAfterBeats: 0, finger: 4, moveHint: "薬指(4)で「シ」へ戻る" },
+        { pitch: "A4", beats: 1, restAfterBeats: 0, finger: 3, moveHint: "中指(3)で「ラ」" },
+        { pitch: "G4", beats: 1, restAfterBeats: 0, finger: 2, moveHint: "人差し指(2)で「ソ」" },
+        { pitch: "F4", beats: 1, restAfterBeats: 0, finger: 1, moveHint: "親指(1)で「ファ」" },
+        { pitch: "E4", beats: 1, restAfterBeats: 0, finger: 3, moveHint: "↶ 指またぎ！親指の上から中指(3)を「ミ」へ" },
+        { pitch: "D4", beats: 1, restAfterBeats: 0, finger: 2, moveHint: "人差し指(2)で「レ」" },
+        { pitch: "C4", beats: 2, restAfterBeats: 0, finger: 1, moveHint: "親指(1)で「ド」を2拍のばして着地！" }
+      ]
     }
   };
 
+  let currentSongKey = "twinkle";
   let currentTitle = "きらきら星";
-  let currentNotes = [...PRESET_SONGS.twinkle.notes];
+  let currentPlan = [...PRESET_SONGS.twinkle.plan];
   let currentStep = 0;
   let playbackSpeed = 1.0;
 
-  // PC（横幅900px以上）ならデフォルト3オクターブ（C3〜B5）、スマホ・タブレットは2オクターブ（C4〜B5）
+  let isLoopEnabled = false;
+  let loopStartIdx = null;
+  let loopEndIdx = null;
+  let loopRestartTimer = null;
+
   let octaveSpan = window.innerWidth >= 900 ? 3 : 2;
   let baseOctave = octaveSpan >= 3 ? 3 : 4;
   let autoFollow = true;
-
   document.getElementById("octave-span-select").value = String(octaveSpan);
 
   let loadedMidi = null;
-  let extractedFullNotes = [];
+  let extractedFullNotes = []; // [{ pitch, beats, restAfterBeats }]
   let phraseOffset = 0;
-  const PHRASE_LENGTH = 16;
+  const PHRASE_LENGTH = 14;
 
-  // --- 5. ミニマップ構築 ---
+  function getLoopStartIndex() { return loopStartIdx !== null ? loopStartIdx : 0; }
+  function getLoopEndIndex() { return loopEndIdx !== null ? loopEndIdx : currentPlan.length - 1; }
+
+  // --- 6. サビ自動抽出アルゴリズム ---
+  function findBestChorusOffset(notesArray) {
+    if (!notesArray || notesArray.length <= PHRASE_LENGTH) return 0;
+
+    let bestOffset = 0;
+    let bestScore = -Infinity;
+
+    for (let i = 0; i <= notesArray.length - PHRASE_LENGTH; i += 4) {
+      const slice = notesArray.slice(i, i + PHRASE_LENGTH);
+      const avgMidi = slice.reduce((sum, item) => sum + PITCH_MAP[item.pitch].midi, 0) / slice.length;
+
+      let movement = 0;
+      for (let j = 1; j < slice.length; j++) {
+        const diff = Math.abs(PITCH_MAP[slice[j].pitch].midi - PITCH_MAP[slice[j - 1].pitch].midi);
+        if (diff > 0 && diff <= 7) movement += 1;
+      }
+
+      const posRatio = i / notesArray.length;
+      const positionBonus = (posRatio >= 0.2 && posRatio <= 0.85) ? 3.5 : 0;
+      const score = avgMidi + movement * 0.4 + positionBonus;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestOffset = i;
+      }
+    }
+    return bestOffset;
+  }
+
+  function jumpToChorus() {
+    stopDemo();
+    clearAbLoop(false);
+
+    if (extractedFullNotes.length > 0) {
+      phraseOffset = findBestChorusOffset(extractedFullNotes);
+      applyPhraseSlice();
+      statusTextEl.textContent = `🔥 サビ候補区間（${phraseOffset + 1}音目〜）へジャンプしました！`;
+      statusTextEl.classList.add("move-hint");
+    } else {
+      const song = PRESET_SONGS[currentSongKey];
+      const idx = song ? song.chorusIndex : 0;
+      currentStep = idx;
+      lastMatchedPitch = null;
+      updateHighlight(true);
+      statusTextEl.textContent = `🔥 「${currentTitle}」のサビ部分（${idx + 1}音目）へジャンプ！`;
+      statusTextEl.classList.add("move-hint");
+    }
+  }
+
+  // --- 7. A-B区間ループ設定 ---
+  function setAbPoint(type) {
+    if (currentPlan.length === 0) return;
+    const targetIdx = Math.min(currentStep, currentPlan.length - 1);
+
+    if (type === "A") {
+      loopStartIdx = targetIdx;
+      if (loopEndIdx !== null && loopEndIdx < loopStartIdx) loopEndIdx = currentPlan.length - 1;
+      document.getElementById("btn-set-a").classList.add("set");
+    } else {
+      loopEndIdx = targetIdx;
+      if (loopStartIdx === null) loopStartIdx = 0;
+      if (loopEndIdx < loopStartIdx) {
+        const tmp = loopStartIdx;
+        loopStartIdx = loopEndIdx;
+        loopEndIdx = tmp;
+      }
+      document.getElementById("btn-set-b").classList.add("set");
+    }
+
+    if (!isLoopEnabled) toggleLoop(true);
+    document.getElementById("btn-clear-ab").style.display = "inline-block";
+    currentStep = getLoopStartIndex();
+    updateAbMarkers();
+    updateHighlight(true);
+  }
+
+  function clearAbLoop(shouldRefresh = true) {
+    loopStartIdx = null;
+    loopEndIdx = null;
+    document.getElementById("btn-set-a").classList.remove("set");
+    document.getElementById("btn-set-b").classList.remove("set");
+    document.getElementById("btn-clear-ab").style.display = "none";
+    if (shouldRefresh) {
+      updateAbMarkers();
+      updateHighlight(false);
+    }
+  }
+
+  function toggleLoop(forceState = null) {
+    isLoopEnabled = forceState !== null ? forceState : !isLoopEnabled;
+    const btn = document.getElementById("btn-loop");
+    btn.textContent = isLoopEnabled ? "🔁 ループ: ON" : "🔁 ループ: OFF";
+    btn.classList.toggle("loop-active", isLoopEnabled);
+  }
+
+  function updateAbMarkers() {
+    const start = getLoopStartIndex();
+    const end = getLoopEndIndex();
+    const hasCustomAb = (loopStartIdx !== null || loopEndIdx !== null);
+
+    noteSlotEls.forEach((slot, idx) => {
+      slot.classList.remove("in-ab-range", "out-ab-range");
+      const oldMarker = slot.querySelector(".ab-marker");
+      if (oldMarker) oldMarker.remove();
+
+      if (hasCustomAb) {
+        if (idx >= start && idx <= end) slot.classList.add("in-ab-range");
+        else slot.classList.add("out-ab-range");
+
+        if (idx === start) {
+          const m = document.createElement("div");
+          m.className = "ab-marker";
+          m.textContent = "A";
+          slot.appendChild(m);
+        } else if (idx === end) {
+          const m = document.createElement("div");
+          m.className = "ab-marker";
+          m.textContent = "B";
+          slot.appendChild(m);
+        }
+      }
+    });
+  }
+
+  // --- 8. ミニマップ・鍵盤・リズム付き五線譜の構築 ---
   function buildMinimap() {
     const container = document.getElementById("minimap-keys");
     const whiteKeys88 = ALL_88_KEYS.filter(k => !k.black);
@@ -602,10 +1299,7 @@
     });
   }
 
-  function getMaxBaseOctave() {
-    // 最高音は C8 なので、表示オクターブ数に応じた開始オクターブ上限を返す
-    return Math.max(1, 8 - octaveSpan);
-  }
+  function getMaxBaseOctave() { return Math.max(1, 8 - octaveSpan); }
 
   function updateMinimapViewport() {
     const whiteKeys88 = ALL_88_KEYS.filter(k => !k.black);
@@ -637,15 +1331,15 @@
     baseOctave = clamped;
     buildKeyboard();
     updateMinimapViewport();
-    updateHighlight(false); // 無限ループ防止のため自動追従再トリガーはoff
+    updateHighlight(false);
   }
 
-  // --- 6. メイン鍵盤構築（オクターブ数に応じて黒鍵幅も自動調整） ---
   function buildKeyboard() {
     const container = document.getElementById("piano-keys");
     container.innerHTML = "";
     Object.keys(mainKeyEls).forEach(k => delete mainKeyEls[k]);
     activeMainKeyEl = null;
+    activeMainKeyClass = "";
 
     const endOct = baseOctave + octaveSpan - 1;
     const startMidi = PITCH_MAP[`C${baseOctave}`].midi;
@@ -653,7 +1347,7 @@
 
     const visibleKeys = ALL_88_KEYS.filter(k => k.midi >= startMidi && k.midi <= endMidi);
     const whiteNotes = visibleKeys.filter(k => !k.black);
-    const totalWhite = whiteNotes.length; // 14, 21, 28 のいずれか
+    const totalWhite = whiteNotes.length;
     const blackWidthPct = (0.62 / totalWhite) * 100;
 
     whiteNotes.forEach((info, idx) => {
@@ -668,6 +1362,10 @@
         mark.textContent = "★";
         keyEl.appendChild(mark);
       }
+
+      const fingerBadge = document.createElement("div");
+      fingerBadge.className = "key-finger-badge";
+      keyEl.appendChild(fingerBadge);
 
       const label = document.createElement("div");
       label.className = "key-label";
@@ -689,42 +1387,72 @@
         blackEl.dataset.pitch = sharpPitch;
         blackEl.style.width = `${blackWidthPct}%`;
         blackEl.style.left = `${((idx + 1) / totalWhite) * 100 - blackWidthPct / 2}%`;
+
+        const bBadge = document.createElement("div");
+        bBadge.className = "key-finger-badge";
+        blackEl.appendChild(bBadge);
+
         container.appendChild(blackEl);
         mainKeyEls[sharpPitch] = blackEl;
       }
     });
   }
 
-  const pianoKeysContainer = document.getElementById("piano-keys");
-  pianoKeysContainer.addEventListener("pointerdown", (e) => {
+  document.getElementById("piano-keys").addEventListener("pointerdown", (e) => {
     const keyEl = e.target.closest("[data-pitch]");
     if (!keyEl) return;
     e.preventDefault();
     const pitch = keyEl.dataset.pitch;
-    handleKeyInput(pitch);
+    handleKeyInput(pitch, true);
     keyEl.classList.add("pressed");
     setTimeout(() => keyEl.classList.remove("pressed"), 100);
   });
 
-  // --- 7. 五線譜描画 ---
+  function formatBeatsLabel(beats) {
+    if (beats >= 2.8) return `${Math.round(beats)}拍のばす`;
+    if (beats >= 1.8) return "2拍のばす";
+    if (beats >= 1.4) return "1.5拍";
+    if (beats <= 0.65) return "0.5拍";
+    return "1拍";
+  }
+
   function renderScore() {
     const track = document.getElementById("notes-track");
     track.innerHTML = "";
     noteSlotEls = [];
     activeSlotEl = null;
 
-    currentNotes.forEach((pitch, index) => {
-      const info = PITCH_MAP[pitch];
+    currentPlan.forEach((stepItem, index) => {
+      const info = PITCH_MAP[stepItem.pitch];
       if (!info) return;
+      const finger = stepItem.finger || 1;
+      const fColor = FINGER_COLORS[finger];
+      const beats = stepItem.beats || 1.0;
 
       const slot = document.createElement("div");
       slot.className = "note-slot";
       slot.dataset.index = index;
+      // 音の長さ（拍数）に応じて横幅を比例配分し、リズムの間隔を視覚化
+      slot.style.flex = `${Math.max(0.65, Math.min(2.6, beats))} 1 0%`;
 
       const label = document.createElement("div");
       label.className = "note-label";
       label.textContent = info.label;
       slot.appendChild(label);
+
+      // 音の長さバッジ（2拍以上は強調表示）
+      const durTag = document.createElement("div");
+      durTag.className = "duration-tag" + (beats >= 1.4 ? " long-note" : "");
+      durTag.textContent = formatBeatsLabel(beats);
+      slot.appendChild(durTag);
+
+      // 音の持続時間を表す横バー（1.2拍以上の音に表示）
+      if (beats >= 1.2) {
+        const bar = document.createElement("div");
+        bar.className = "duration-bar";
+        bar.style.top = `${info.staffTop + 3.5}px`;
+        slot.appendChild(bar);
+      }
 
       if (info.ledgerC4) {
         const ledger = document.createElement("div");
@@ -741,7 +1469,7 @@
       }
 
       const head = document.createElement("div");
-      head.className = "note-head";
+      head.className = "note-head" + (beats >= 1.8 ? " half-note" : "");
       head.style.top = `${info.staffTop}px`;
       slot.appendChild(head);
 
@@ -750,10 +1478,44 @@
       stem.style.top = `${info.staffTop - 28}px`;
       slot.appendChild(stem);
 
+      // 短い音符（0.65拍以下）には八分音符の旗を表示
+      if (beats <= 0.65) {
+        const flag = document.createElement("div");
+        flag.className = "note-flag";
+        flag.style.top = `${info.staffTop - 28}px`;
+        slot.appendChild(flag);
+      }
+
+      const fBadge = document.createElement("div");
+      fBadge.className = "score-finger-num";
+      fBadge.textContent = finger;
+      fBadge.style.backgroundColor = fColor;
+      slot.appendChild(fBadge);
+
       track.appendChild(slot);
       noteSlotEls.push(slot);
+
+      // 音符の直後に休符（無音区間）がある場合は休符スロットを追加
+      if (stepItem.restAfterBeats && stepItem.restAfterBeats >= 0.4) {
+        const restSlot = document.createElement("div");
+        restSlot.className = "rest-slot";
+        restSlot.style.flex = `${Math.max(0.5, Math.min(1.5, stepItem.restAfterBeats))} 1 0%`;
+
+        const sym = document.createElement("div");
+        sym.className = "rest-symbol";
+        sym.textContent = stepItem.restAfterBeats >= 0.8 ? "𝄽" : "𝄾";
+        restSlot.appendChild(sym);
+
+        const rLabel = document.createElement("div");
+        rLabel.className = "rest-label";
+        rLabel.textContent = "ウン";
+        restSlot.appendChild(rLabel);
+
+        track.appendChild(restSlot);
+      }
     });
 
+    updateAbMarkers();
     updateHighlight(true);
   }
 
@@ -762,54 +1524,111 @@
     if (!slot) return;
     e.preventDefault();
     stopDemo();
+    if (loopRestartTimer) clearTimeout(loopRestartTimer);
     const idx = Number(slot.dataset.index);
     currentStep = idx;
-    playPitch(currentNotes[idx]);
+    lastMatchedPitch = null;
+    playPitch(currentPlan[idx].pitch, currentPlan[idx].beats);
     updateHighlight(true);
   });
 
-  // --- 8. ハイライト連動＆オクターブ自動追従 ---
+  // --- 9. 進行管理＆ループ処理 ---
+  function advanceStep() {
+    const endIdx = getLoopEndIndex();
+    currentStep++;
+
+    if (currentStep > endIdx) {
+      updateHighlight(false);
+      if (isLoopEnabled) {
+        statusTextEl.textContent = "🔁 ループ中！最初の音へ戻ります...";
+        statusTextEl.classList.add("move-hint");
+        if (loopRestartTimer) clearTimeout(loopRestartTimer);
+        loopRestartTimer = setTimeout(() => {
+          currentStep = getLoopStartIndex();
+          lastMatchedPitch = null;
+          updateHighlight(true);
+        }, 550);
+      }
+    } else {
+      updateHighlight(true);
+    }
+  }
+
   function updateHighlight(allowAutoShift = true) {
-    statusTextEl.classList.remove("error-msg");
+    statusTextEl.classList.remove("error-msg", "move-hint");
 
-    if (activeSlotEl) { activeSlotEl.classList.remove("active"); activeSlotEl = null; }
-    if (activeMainKeyEl) { activeMainKeyEl.classList.remove("target"); activeMainKeyEl = null; }
+    if (activeSlotEl) {
+      activeSlotEl.classList.remove("active");
+      const head = activeSlotEl.querySelector(".note-head");
+      const label = activeSlotEl.querySelector(".note-label");
+      if (head && !head.classList.contains("half-note")) head.style.backgroundColor = "#1e293b";
+      if (head && head.classList.contains("half-note")) head.style.borderColor = "#1e293b";
+      if (label) { label.style.backgroundColor = "#f1f5f9"; label.style.color = "#334155"; }
+      activeSlotEl = null;
+    }
+    if (activeMainKeyEl && activeMainKeyClass) {
+      activeMainKeyEl.classList.remove(activeMainKeyClass);
+      activeMainKeyEl = null;
+      activeMainKeyClass = "";
+    }
     if (activeMiniKeyEl) { activeMiniKeyEl.classList.remove("target"); activeMiniKeyEl = null; }
+    if (activeFingerPillEl) { activeFingerPillEl.classList.remove("active"); activeFingerPillEl = null; }
 
-    if (currentNotes.length === 0) return;
+    if (currentPlan.length === 0) return;
 
-    if (currentStep >= currentNotes.length) {
-      statusTextEl.textContent = `🎉 「${currentTitle}」フレーズ完奏！`;
+    const endIdx = getLoopEndIndex();
+    if (currentStep > endIdx) {
+      statusTextEl.textContent = `🎉 「${currentTitle}」区間完奏！`;
+      handActionBadgeEl.textContent = "ナイスプレイ！";
       return;
     }
 
-    const targetPitch = currentNotes[currentStep];
+    const stepItem = currentPlan[currentStep];
+    const targetPitch = stepItem.pitch;
+    const finger = stepItem.finger || 1;
+    const fColor = FINGER_COLORS[finger];
     const targetInfo = PITCH_MAP[targetPitch];
 
-    // ターゲット音が現在の表示オクターブ外にある場合、自動追従ONなら即座にスライド
     if (!mainKeyEls[targetPitch] && allowAutoShift && autoFollow && targetInfo) {
-      // C6などの境界音は1つ下のオクターブの右端に含めると弾きやすい
       const idealStartOct = targetInfo.octave === 8 ? 8 - octaveSpan : targetInfo.octave;
       setBaseOctave(idealStartOct);
       return;
     }
 
-    const rangeInfo = extractedFullNotes.length > 0
-      ? ` [${phraseOffset + 1}〜${phraseOffset + currentNotes.length}音目]`
-      : "";
+    const pillEl = document.querySelector(`.finger-pill[data-finger="${finger}"]`);
+    if (pillEl) {
+      pillEl.classList.add("active");
+      activeFingerPillEl = pillEl;
+    }
+    handActionBadgeEl.textContent = stepItem.moveHint || `${FINGER_NAMES[finger]} で弾く`;
+
+    if (stepItem.moveHint && (stepItem.moveHint.includes("指くぐり") || stepItem.moveHint.includes("指またぎ") || stepItem.moveHint.includes("スライド"))) {
+      statusTextEl.classList.add("move-hint");
+    }
 
     const mainEl = mainKeyEls[targetPitch];
     if (!mainEl) {
-      statusTextEl.textContent = `⚠️ 次の音「${targetInfo.label} (${targetPitch})」は画面外です。ミニマップのオレンジへ移動してください`;
+      statusTextEl.textContent = `⚠️ 次は「${targetInfo.label} (${targetPitch})」です。ミニマップのオレンジへ移動してください`;
     } else {
-      statusTextEl.textContent = `${currentTitle}${rangeInfo}（${currentStep + 1} / ${currentNotes.length}）`;
-      mainEl.classList.add("target");
+      const loopTag = isLoopEnabled ? " [🔁ループ中]" : "";
+      const durText = stepItem.beats >= 1.4 ? `（${formatBeatsLabel(stepItem.beats)}）` : "";
+      statusTextEl.textContent = `${FINGER_NAMES[finger]} で「${targetInfo.label} (${targetPitch})」${durText} ― ${currentTitle}（${currentStep + 1}/${endIdx + 1}）${loopTag}`;
+      const cls = `target-f${finger}`;
+      mainEl.classList.add(cls);
+      const badge = mainEl.querySelector(".key-finger-badge");
+      if (badge) badge.textContent = finger;
       activeMainKeyEl = mainEl;
+      activeMainKeyClass = cls;
     }
 
     const slotEl = noteSlotEls[currentStep];
     if (slotEl) {
       slotEl.classList.add("active");
+      const head = slotEl.querySelector(".note-head");
+      const label = slotEl.querySelector(".note-label");
+      if (head && !head.classList.contains("half-note")) head.style.backgroundColor = fColor;
+      if (head && head.classList.contains("half-note")) head.style.borderColor = fColor;
+      if (label) { label.style.backgroundColor = fColor; label.style.color = "#fff"; }
       activeSlotEl = slotEl;
     }
 
@@ -820,19 +1639,24 @@
     }
   }
 
-  // --- 9. 鍵盤入力判定 ---
   let errorResetTimer = null;
 
-  function handleKeyInput(pressedPitch) {
-    playPitch(pressedPitch);
+  function handleKeyInput(pressedPitch, shouldPlaySound = true) {
+    const currentItem = currentPlan[currentStep];
+    if (shouldPlaySound) {
+      const beats = (currentItem && pressedPitch === currentItem.pitch) ? currentItem.beats : 1.0;
+      playPitch(pressedPitch, beats);
+    }
 
-    if (currentStep >= currentNotes.length) return;
-    const expectedPitch = currentNotes[currentStep];
+    const endIdx = getLoopEndIndex();
+    if (currentStep > endIdx) return;
+    const expectedPitch = currentItem.pitch;
 
     if (pressedPitch === expectedPitch) {
       if (errorResetTimer) clearTimeout(errorResetTimer);
-      currentStep++;
-      updateHighlight(true);
+      lastMatchedPitch = pressedPitch;
+      lastMatchTimestamp = performance.now();
+      advanceStep();
     } else {
       const wrongEl = mainKeyEls[pressedPitch];
       if (wrongEl) {
@@ -844,7 +1668,8 @@
         ? "もっと右（高い音）→"
         : "← もっと左（低い音）";
 
-      statusTextEl.textContent = `❌ 惜しい！正解は「${PITCH_MAP[expectedPitch].label} (${expectedPitch})」（${direction}）`;
+      statusTextEl.classList.remove("move-hint");
+      statusTextEl.textContent = `❌ 惜しい！${FINGER_NAMES[currentItem.finger]} で「${PITCH_MAP[expectedPitch].label}」（${direction}）`;
       statusTextEl.classList.add("error-msg");
 
       if (errorResetTimer) clearTimeout(errorResetTimer);
@@ -852,11 +1677,12 @@
     }
   }
 
-  // --- 10. MIDI読み込み＆デモ再生 ---
+  // --- 10. MIDI読み込み（リズム・音価・休符の抽出）＆本来のリズムでのデモ再生 ---
   async function handleMidiFile(file) {
     if (!file || typeof Midi === "undefined") return;
     try {
       stopDemo();
+      clearAbLoop(false);
       const arrayBuffer = await file.arrayBuffer();
       loadedMidi = new Midi(arrayBuffer);
 
@@ -890,6 +1716,12 @@
     const track = loadedMidi.tracks[trackIndex];
     if (!track) return;
 
+    // MIDIヘッダからテンポ（BPM）を取得して1拍あたりの秒数を算出
+    const bpm = (loadedMidi.header.tempos && loadedMidi.header.tempos.length > 0)
+      ? loadedMidi.header.tempos[0].bpm
+      : 120;
+    const secPerBeat = 60 / bpm;
+
     const sorted = [...track.notes].sort((a, b) => a.time - b.time);
     const melody = [];
     for (const n of sorted) {
@@ -900,18 +1732,36 @@
       }
     }
 
-    // MIDI本来の広い音域（C2〜C7）をそのまま保持（自動追従と広オクターブ表示で弾けるため）
-    extractedFullNotes = melody.map(n => {
-      let m = Math.max(36, Math.min(95, n.midi));
-      return `${NOTE_NAMES_EN[m % 12]}${Math.floor(m / 12) - 1}`;
+    extractedFullNotes = melody.map((n, idx) => {
+      const m = Math.max(36, Math.min(95, n.midi));
+      const pitch = `${NOTE_NAMES_EN[m % 12]}${Math.floor(m / 12) - 1}`;
+      // 音符の長さを拍数へ換算（0.5拍〜3.0拍に正規化）
+      const rawBeats = n.duration / secPerBeat;
+      const beats = Math.max(0.5, Math.min(3.0, Math.round(rawBeats * 2) / 2));
+
+      // 次の音との間に休符（空白時間）があるかを計算
+      let restAfterBeats = 0;
+      if (idx + 1 < melody.length) {
+        const gapSec = melody[idx + 1].time - (n.time + n.duration);
+        const gapBeats = gapSec / secPerBeat;
+        if (gapBeats >= 0.45) {
+          restAfterBeats = Math.min(2.0, Math.round(gapBeats * 2) / 2);
+        }
+      }
+
+      return { pitch, beats, restAfterBeats };
     });
+
     phraseOffset = 0;
     applyPhraseSlice();
   }
 
   function applyPhraseSlice() {
-    currentNotes = extractedFullNotes.slice(phraseOffset, phraseOffset + PHRASE_LENGTH);
+    clearAbLoop(false);
+    const sliceItems = extractedFullNotes.slice(phraseOffset, phraseOffset + PHRASE_LENGTH);
+    currentPlan = generateFingeringPlan(sliceItems);
     currentStep = 0;
+    lastMatchedPitch = null;
     renderScore();
   }
 
@@ -934,27 +1784,44 @@
     btn.textContent = "■ 停止";
     btn.classList.add("playing");
 
-    currentStep = 0;
-    updateHighlight(true);
-    const intervalMs = 450 / playbackSpeed;
+    const startIdx = getLoopStartIndex();
+    const endIdx = getLoopEndIndex();
+    const baseBeatMs = 460 / playbackSpeed;
 
-    currentNotes.forEach((pitch, i) => {
+    let elapsedMs = 0;
+    for (let i = startIdx; i <= endIdx; i++) {
+      const item = currentPlan[i];
+      const noteDurationMs = (item.beats || 1.0) * baseBeatMs;
+      const restDurationMs = (item.restAfterBeats || 0) * baseBeatMs;
+
       demoTimers.push(setTimeout(() => {
         currentStep = i;
         updateHighlight(true);
-        playPitch(pitch);
-        if (i === currentNotes.length - 1) {
-          demoTimers.push(setTimeout(() => {
-            stopDemo();
-            currentStep = 0;
-            updateHighlight(true);
-          }, intervalMs + 120));
-        }
-      }, i * intervalMs));
-    });
+        playPitch(item.pitch, item.beats || 1.0);
+      }, elapsedMs));
+
+      elapsedMs += noteDurationMs + restDurationMs;
+    }
+
+    demoTimers.push(setTimeout(() => {
+      if (isLoopEnabled && isPlayingDemo) {
+        startDemo();
+      } else {
+        stopDemo();
+        currentStep = startIdx;
+        updateHighlight(true);
+      }
+    }, elapsedMs + 120));
   }
 
-  // --- 11. コントロールイベント ---
+  // --- 11. イベント登録 ---
+  document.getElementById("btn-mic").addEventListener("click", toggleMicListening);
+  document.getElementById("btn-jump-chorus").addEventListener("click", jumpToChorus);
+  document.getElementById("btn-loop").addEventListener("click", () => toggleLoop());
+  document.getElementById("btn-set-a").addEventListener("click", () => setAbPoint("A"));
+  document.getElementById("btn-set-b").addEventListener("click", () => setAbPoint("B"));
+  document.getElementById("btn-clear-ab").addEventListener("click", () => clearAbLoop(true));
+
   document.getElementById("btn-oct-down").addEventListener("click", () => setBaseOctave(baseOctave - 1));
   document.getElementById("btn-oct-up").addEventListener("click", () => setBaseOctave(baseOctave + 1));
 
@@ -998,19 +1865,27 @@
 
   document.getElementById("song-select").addEventListener("change", (e) => {
     stopDemo();
-    const song = PRESET_SONGS[e.target.value];
+    clearAbLoop(false);
+    currentSongKey = e.target.value;
+    const song = PRESET_SONGS[currentSongKey];
     extractedFullNotes = [];
     document.getElementById("midi-controls").style.display = "none";
     currentTitle = song.title;
-    currentNotes = [...song.notes];
+    currentPlan = [...song.plan];
     currentStep = 0;
+    lastMatchedPitch = null;
     renderScore();
   });
 
   document.getElementById("guide-select").addEventListener("change", (e) => { document.body.className = `guide-${e.target.value}`; });
-  document.getElementById("btn-reset").addEventListener("click", () => { stopDemo(); currentStep = 0; renderScore(); });
+  document.getElementById("btn-reset").addEventListener("click", () => {
+    stopDemo();
+    if (loopRestartTimer) clearTimeout(loopRestartTimer);
+    currentStep = getLoopStartIndex();
+    lastMatchedPitch = null;
+    renderScore();
+  });
 
-  // PCキーボード対応（Z/Xでオクターブ移動、A〜Kで演奏）
   const KEY_OFFSET_MAP = { "a": 0, "w": 1, "s": 2, "e": 3, "d": 4, "f": 5, "t": 6, "g": 7, "y": 8, "h": 9, "u": 10, "j": 11, "k": 12 };
   window.addEventListener("keydown", (e) => {
     if (e.repeat) return;
@@ -1022,7 +1897,7 @@
     if (offset !== undefined) {
       const keyInfo = ALL_88_KEYS.find(k => k.midi === PITCH_MAP[`C${baseOctave}`].midi + offset);
       if (keyInfo) {
-        handleKeyInput(keyInfo.pitch);
+        handleKeyInput(keyInfo.pitch, true);
         const el = mainKeyEls[keyInfo.pitch];
         if (el) { el.classList.add("pressed"); setTimeout(() => el.classList.remove("pressed"), 100); }
       }
@@ -1033,6 +1908,7 @@
   buildKeyboard();
   updateMinimapViewport();
   renderScore();
+  initWebMidi();
 </script>
 </body>
 </html>
